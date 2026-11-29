@@ -21,10 +21,17 @@
     .follow-table th:nth-child(7){width:9%}.follow-table th:nth-child(8){width:11%}
     .follow-table th:nth-child(9){width:9%}.follow-table th:nth-child(10){width:15%}
     .follow-table th{position:sticky;top:0;z-index:2}
+    .follow-table th[data-sort-column]{cursor:pointer}
+    .follow-table th[data-sort-column]:hover{background:var(--brand-soft);color:var(--brand-dark)}
+    .follow-table .sort-indicator{display:inline-block;min-width:10px;margin-left:2px;color:var(--brand)}
+    .follow-table .sort-header{padding:0;border:0;background:transparent;color:inherit;font:inherit;font-weight:700;text-align:left;cursor:pointer}
     .follow-table td{vertical-align:top}
     .customer{min-width:0;white-space:normal}
     .customer strong{display:block}
     .customer small,.subtle{display:block;color:var(--muted);font-size:12px}
+    .customer-link{display:block;width:100%;padding:0;border:0;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer}
+    .customer-link strong{color:var(--brand-dark)}
+    .customer-link:hover strong{text-decoration:underline}
     .amount{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
     .status-cell{min-width:0}
     .row-actions{display:flex;gap:4px;flex-wrap:wrap;min-width:0}
@@ -43,6 +50,15 @@
     .history-item{padding:12px;background:#fff;border:1px solid var(--line);border-radius:10px}
     .history-item p{margin:5px 0 0;white-space:pre-wrap}
     .history-item small{color:var(--muted)}
+    #customerLedgerDialog{width:min(1100px,96vw)}
+    .ledger-summary{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;padding:12px;background:#f8fafc;border:1px solid var(--line);border-radius:10px}
+    .ledger-summary small{display:block;color:var(--muted)}
+    .ledger-summary b{font-size:18px;font-variant-numeric:tabular-nums}
+    .ledger-table-wrap{max-height:55vh;overflow:auto}
+    .ledger-table{width:100%;min-width:650px;border-collapse:collapse}
+    .ledger-table th,.ledger-table td{padding:8px;border-bottom:1px solid var(--line);text-align:left;font-size:12px}
+    .ledger-table th{position:sticky;top:0;background:#f8fafc;color:var(--muted)}
+    .ledger-table .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
     .history-tabs{display:flex;gap:8px;margin-bottom:12px}
     .history-tabs button[aria-pressed="true"]{background:var(--brand-soft);color:var(--brand-dark)}
     @media(max-width:849px){
@@ -85,7 +101,18 @@
     <section class="card">
       <div class="table-wrap">
         <table class="follow-table">
-          <thead><tr><th>Customer</th><th>CRO</th><th>Monthly due</th><th>Received</th><th>Month remaining</th><th>Past due</th><th>Status</th><th>Latest promise</th><th>Last reminder</th><th>Actions</th></tr></thead>
+          <thead><tr>
+            <th data-sort-column="account_no" aria-sort="ascending"><button class="sort-header" type="button" data-sort-key="account_no">Customer <span class="sort-indicator">↑</span></button></th>
+            <th data-sort-column="cro" aria-sort="none"><button class="sort-header" type="button" data-sort-key="cro">CRO <span class="sort-indicator"></span></button></th>
+            <th data-sort-column="due_amt" aria-sort="none"><button class="sort-header" type="button" data-sort-key="due_amt">Monthly due <span class="sort-indicator"></span></button></th>
+            <th data-sort-column="paid_amt" aria-sort="none"><button class="sort-header" type="button" data-sort-key="paid_amt">Received <span class="sort-indicator"></span></button></th>
+            <th data-sort-column="balance_due" aria-sort="none"><button class="sort-header" type="button" data-sort-key="balance_due">Month remaining <span class="sort-indicator"></span></button></th>
+            <th data-sort-column="overdue_total" aria-sort="none"><button class="sort-header" type="button" data-sort-key="overdue_total">Past due <span class="sort-indicator"></span></button></th>
+            <th data-sort-column="status" aria-sort="none"><button class="sort-header" type="button" data-sort-key="status">Status <span class="sort-indicator"></span></button></th>
+            <th data-sort-column="latest_promise" aria-sort="none"><button class="sort-header" type="button" data-sort-key="latest_promise">Latest promise <span class="sort-indicator"></span></button></th>
+            <th data-sort-column="last_reminder" aria-sort="none"><button class="sort-header" type="button" data-sort-key="last_reminder">Last reminder <span class="sort-indicator"></span></button></th>
+            <th>Actions</th>
+          </tr></thead>
           <tbody id="rows"></tbody>
         </table>
         <div class="no-data" id="empty" hidden>No customers match these filters.</div>
@@ -115,6 +142,16 @@
     <div class="sh-foot"><button class="btn" type="button" data-close>Close</button></div>
   </dialog>
 
+  <dialog id="customerLedgerDialog" class="sheet">
+    <div class="sh-head"><div><h2 id="customerLedgerTitle">Customer ledger</h2><p id="customerLedgerSubtitle"></p></div><button class="x" type="button" data-close aria-label="Close">✕</button></div>
+    <div class="sh-body">
+      <div id="customerLedgerError" class="notice error" hidden></div>
+      <div id="customerLedgerSummary" class="ledger-summary"></div>
+      <div class="table-wrap ledger-table-wrap"><table class="ledger-table"><thead><tr><th>Date</th><th>Type</th><th>Voucher</th><th>Particulars</th><th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th></tr></thead><tbody id="customerLedgerRows"></tbody></table></div>
+    </div>
+    <div class="sh-foot"><button class="btn ghost" type="button" data-close>Close</button><a id="openFullLedger" class="btn" style="text-decoration:none" target="_blank" rel="noopener">Open full ledger</a></div>
+  </dialog>
+
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
   <script src="js/config.js"></script><script src="js/ui.js"></script><script src="js/db.js"></script><script src="js/auth.js"></script>
   <script>
@@ -125,6 +162,8 @@
     let profile = null;
     let historyMode = "promises";
     let croNames = [];
+    let sortKey = "account_no";
+    let sortAscending = true;
 
     function monthIso() { return ($("month").value || ERP.ui.today().slice(0, 7)) + "-01"; }
     function monthName(value) {
@@ -146,6 +185,14 @@
       if (row.due_month < currentMonth()) return "Past month due";
       if (row.due_month === currentMonth()) return "Due this month";
       return "Upcoming";
+    }
+    function updateSortIndicators() {
+      document.querySelectorAll("[data-sort-column]").forEach(header => {
+        const active = header.dataset.sortColumn === sortKey;
+        header.setAttribute("aria-sort", active ? sortAscending ? "ascending" : "descending" : "none");
+        const indicator = header.querySelector(".sort-indicator");
+        if (indicator) indicator.textContent = active ? sortAscending ? "↑" : "↓" : "";
+      });
     }
     async function loadCroOptions() {
       if (isCro()) return;
@@ -182,6 +229,24 @@
           || status === "promise" && !!row.promise
           || status === "no_due" && N(row.due_amt) === 0;
         return textMatch && croMatch && statusMatch;
+      }).sort((left, right) => {
+        const key = sortKey;
+        let comparison;
+        if (key === "account_no") {
+          comparison = String(left.account_no || "").localeCompare(String(right.account_no || ""), undefined, { numeric: true, sensitivity: "base" });
+        } else if (["due_amt", "paid_amt", "balance_due", "overdue_total"].includes(key)) {
+          comparison = N(left[key]) - N(right[key]);
+        } else {
+          const valueFor = row => key === "status" ? statusFor(row)
+            : key === "latest_promise" ? row.promise && row.promise.promised_date
+              : key === "last_reminder" ? row.last_reminder && row.last_reminder.created_at
+                : row[key];
+          const leftValue = valueFor(left);
+          const rightValue = valueFor(right);
+          comparison = String(leftValue || "").localeCompare(String(rightValue || ""), undefined, { numeric: true, sensitivity: "base" });
+        }
+        if (comparison === 0) comparison = String(left.account_no || "").localeCompare(String(right.account_no || ""), undefined, { numeric: true, sensitivity: "base" });
+        return sortAscending ? comparison : -comparison;
       });
     }
     function renderStats() {
@@ -200,6 +265,7 @@
         `<div class="stat ${className}"><small>${E(label)}</small><b>${E(String(value))}</b></div>`).join("");
     }
     function render() {
+      updateSortIndicators();
       const shown = filteredRows();
       $("rows").innerHTML = shown.map(row => {
         const state = statusFor(row);
@@ -208,7 +274,7 @@
         const reminder = row.last_reminder;
         const totalOutstanding = N(row.overdue_total) + (row.due_month >= currentMonth() ? N(row.balance_due) : 0);
         return `<tr>
-          <td class="customer" data-label="Customer"><strong>${E(row.account_title || "Unnamed customer")}</strong><small>CAF ${E(row.account_no)} · ${E(row.mobile_number || "No mobile")}</small></td>
+          <td class="customer" data-label="Customer"><button class="customer-link" type="button" data-ledger-account="${E(row.account_no)}" aria-label="Open ledger for ${E(row.account_title || "customer")}"><strong>${E(row.account_title || "Unnamed customer")}</strong><small>CAF ${E(row.account_no)} · ${E(row.mobile_number || "No mobile")}</small></button></td>
           <td data-label="CRO">${E(row.cro || "Unassigned")}</td>
           <td class="amount" data-label="Monthly due">${N(row.due_amt) ? "Rs " + M(row.due_amt) : "—"}<small class="subtle">${row.installments && row.installments.length ? row.installments.length + " installment(s)" : ""}</small></td>
           <td class="amount" data-label="Received">${N(row.paid_amt) ? "Rs " + M(row.paid_amt) : "—"}</td>
@@ -227,6 +293,67 @@
       $("empty").hidden = shown.length !== 0;
       renderStats();
       $("subtitle").textContent = `${monthName(monthIso())} · ${rows.length} customers${isCro() ? " assigned to " + (profile.cro_name || "your CRO account") : ""}`;
+    }
+    async function openCustomerLedger(accountNo) {
+      const customer = rows.find(row => String(row.account_no) === String(accountNo));
+      if (!customer) return;
+      $("customerLedgerTitle").textContent = customer.account_title || "Customer ledger";
+      $("customerLedgerSubtitle").textContent = `CAF ${customer.account_no} · ${customer.mobile_number || "No mobile"}`;
+      $("customerLedgerError").hidden = true;
+      $("customerLedgerError").textContent = "";
+      $("customerLedgerSummary").innerHTML = '<div><small>Loading ledger</small><b>…</b></div>';
+      $("customerLedgerRows").innerHTML = '<tr><td colspan="7">Loading customer ledger…</td></tr>';
+      $("openFullLedger").href = "LedgerView.html?accNo=" + encodeURIComponent(customer.account_no);
+      if (!$("customerLedgerDialog").open) $("customerLedgerDialog").showModal();
+      try {
+        const [sales, receipts] = await Promise.all([
+          ERP.db.sales.list({ accNo: customer.account_no }),
+          ERP.db.receipts.list({ accNo: customer.account_no })
+        ]);
+        const lines = [], originals = sales.filter(row => !row.return_of_id), returns = sales.filter(row => row.return_of_id);
+        if (originals.length) {
+          const date = originals.map(row => row.date).sort()[0];
+          const created = originals.map(row => row.created_at || "").sort()[0];
+          const oldAdvance = originals.filter(row => !row.advance_in_receipts).reduce((sum, row) => sum + N(row.advance), 0);
+          const advanceReceipts = receipts.filter(row => /^advance$/i.test(String(row.voucher_no || "").trim()))
+            .reduce((sum, row) => sum + N(row.amount), 0);
+          const advanceBalance = Math.max(oldAdvance - advanceReceipts, 0);
+          lines.push({
+            date, order: 0, created, type: "Sale", voucher: customer.account_no,
+            particulars: originals.map(row => [row.model, row.color].filter(Boolean).join(" ")).filter(Boolean).join(", "),
+            debit: ERP.db.sales.contractTotal(originals), credit: 0
+          });
+          if (advanceBalance > 0) lines.push({
+            date, order: 1, created, type: "Sale advance", voucher: customer.account_no,
+            particulars: "Original sale advance balance (not a receipt)", debit: 0, credit: advanceBalance
+          });
+        }
+        returns.forEach(row => lines.push({
+          date: row.date, order: 2, created: row.created_at || "", type: "Sales return", voucher: row.return_ref || "",
+          particulars: [row.model, row.color, row.remarks].filter(Boolean).join(" · "),
+          debit: 0, credit: -ERP.db.sales.totalAmount(row)
+        }));
+        receipts.forEach(row => lines.push({
+          date: row.date, order: 3, created: row.created_at || "", type: "Receipt", voucher: row.voucher_no || "",
+          particulars: [row.account_head, row.remarks].filter(Boolean).join(" · "),
+          debit: 0, credit: N(row.amount)
+        }));
+        lines.sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || a.order - b.order || String(a.created).localeCompare(String(b.created)));
+        let balance = 0, debitTotal = 0, creditTotal = 0;
+        const ledgerRows = lines.map(line => {
+          debitTotal += N(line.debit); creditTotal += N(line.credit);
+          balance += N(line.debit) - N(line.credit);
+          return `<tr><td>${E(line.date || "")}</td><td>${E(line.type)}</td><td>${E(line.voucher)}</td><td>${E(line.particulars || "")}</td><td class="num">${line.debit ? M(line.debit) : "—"}</td><td class="num">${line.credit ? M(line.credit) : "—"}</td><td class="num">${M(balance)}</td></tr>`;
+        });
+        ledgerRows.push(`<tr style="font-weight:700"><td colspan="4">Total</td><td class="num">${M(debitTotal)}</td><td class="num">${M(creditTotal)}</td><td class="num">${M(balance)}</td></tr>`);
+        $("customerLedgerRows").innerHTML = lines.length ? ledgerRows.join("") : '<tr><td colspan="7" class="no-data">No sales or receipts found for this customer.</td></tr>';
+        $("customerLedgerSummary").innerHTML = `<div><small>Total sales</small><b>Rs ${M(debitTotal)}</b></div><div><small>Total received</small><b>Rs ${M(creditTotal)}</b></div><div><small>${balance < 0 ? "Paid in excess" : "Outstanding balance"}</small><b>Rs ${M(Math.abs(balance))}${balance < 0 ? " extra" : ""}</b></div>`;
+      } catch (error) {
+        $("customerLedgerSummary").innerHTML = "";
+        $("customerLedgerRows").innerHTML = "";
+        $("customerLedgerError").textContent = "Could not load customer ledger: " + error.message;
+        $("customerLedgerError").hidden = false;
+      }
     }
     async function load() {
       $("refreshBtn").disabled = true;
@@ -386,6 +513,11 @@
       const close = event.target.closest("[data-close]");
       const dialog = event.target.closest("dialog");
       if (close && dialog) dialog.close();
+      const customerLedgerButton = event.target.closest("[data-ledger-account]");
+      if (customerLedgerButton) {
+        openCustomerLedger(customerLedgerButton.dataset.ledgerAccount);
+        return;
+      }
       const button = event.target.closest("button[data-action]");
       if (button) {
         const row = rows.find(item => String(item.account_no) === button.dataset.account);
@@ -405,6 +537,13 @@
     $("croFilter").addEventListener("change", load);
     $("statusFilter").addEventListener("change", render);
     $("search").addEventListener("input", ERP.ui.debounce(render, 120));
+    document.querySelector(".follow-table thead").addEventListener("click", event => {
+      const button = event.target.closest("[data-sort-key]");
+      if (!button) return;
+      if (sortKey === button.dataset.sortKey) sortAscending = !sortAscending;
+      else { sortKey = button.dataset.sortKey; sortAscending = true; }
+      render();
+    });
     $("clearBtn").addEventListener("click", () => {
       $("search").value = "";
       $("statusFilter").value = "all";
