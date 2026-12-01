@@ -10,7 +10,7 @@
     .toolbar .search{grid-column:1/-1}
     @media(min-width:850px){.toolbar{grid-template-columns:minmax(0,1.2fr) minmax(120px,.7fr) minmax(130px,.8fr) minmax(140px,.9fr) auto}.toolbar .search{grid-column:auto}}
     .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
-    @media(min-width:760px){.stats{grid-template-columns:repeat(5,minmax(0,1fr))}}
+    @media(min-width:760px){.stats{grid-template-columns:repeat(6,minmax(0,1fr))}}
     .stat.due b{color:var(--warn)}.stat.overdue b{color:var(--danger)}
     .table-wrap{overflow:hidden;max-height:none}
     .follow-table{width:100%;min-width:0;table-layout:fixed;font-size:12px}
@@ -160,6 +160,10 @@
     let rows = [];
     let selected = null;
     let profile = null;
+    let customerRows = [];
+    let mainLedgerBalance = null;
+    let mainLedgerBalanceError = "";
+    let mainLedgerRequest = 0;
     let historyMode = "promises";
     let croNames = [];
     let sortKey = "account_no";
@@ -203,6 +207,7 @@
           return { rows: [] };
         })
       ]);
+      customerRows = customers;
       const configured = settings.rows
         .filter(item => String(item.category || "").trim().toUpperCase() === "CRO")
         .map(item => String(item.display_name || item.lookup_code || "").trim())
@@ -254,15 +259,40 @@
       const remaining = rows.reduce((sum, row) => sum + N(row.balance_due), 0);
       const overdue = rows.reduce((sum, row) => sum + N(row.overdue_total), 0);
       const promised = rows.filter(row => !!row.promise).length;
+      const ledgerBalance = mainLedgerBalanceError ? "Unavailable"
+        : mainLedgerBalance === null ? "Loading…" : "Rs " + M(mainLedgerBalance);
       const cards = [
         ["Customers", rows.length, ""],
         ["Scheduled this month", "Rs " + M(due), "due"],
         ["This month outstanding", "Rs " + M(remaining), "due"],
         ["Past-month outstanding", "Rs " + M(overdue), "overdue"],
+        ["Main ledger balance", ledgerBalance, "due"],
         ["Active promises", promised, ""]
       ];
       $("stats").innerHTML = cards.map(([label, value, className]) =>
         `<div class="stat ${className}"><small>${E(label)}</small><b>${E(String(value))}</b></div>`).join("");
+    }
+    async function loadMainLedgerBalance(customers) {
+      const request = ++mainLedgerRequest;
+      mainLedgerBalance = null;
+      mainLedgerBalanceError = "";
+      renderStats();
+      try {
+        const balances = await ERP.db.customers.balances(customers);
+        const cro = isCro() ? String(profile.cro_name || "").trim() : $("croFilter").value;
+        const scopedBalances = cro
+          ? balances.filter(customer => String(customer.cro || "").trim() === cro)
+          : balances;
+        const total = scopedBalances.reduce((sum, customer) => sum + Math.max(N(customer.balance), 0), 0);
+        if (request !== mainLedgerRequest) return;
+        mainLedgerBalance = total;
+      } catch (error) {
+        if (request !== mainLedgerRequest) return;
+        mainLedgerBalanceError = error.message;
+        showNotice("Could not load main ledger balance: " + error.message, true);
+      } finally {
+        if (request === mainLedgerRequest) renderStats();
+      }
     }
     function render() {
       updateSortIndicators();
@@ -359,6 +389,9 @@
       $("refreshBtn").disabled = true;
       $("rows").innerHTML = '<tr><td colspan="10"><div class="skeleton" style="width:60%"></div></td></tr>';
       showNotice("");
+      mainLedgerBalance = null;
+      mainLedgerBalanceError = "";
+      renderStats();
       try {
         const croFilter = isCro() ? null : $("croFilter").value || null;
         const { data, error } = await ERP.db.sb.rpc("followup_list_month", {
@@ -368,6 +401,36 @@
         if (error) throw new Error("Could not load monthly due list: " + error.message);
         rows = (data || []).map(item => typeof item === "string" ? JSON.parse(item) : item);
         render();
+        try {
+          customerRows = await ERP.db.customers.list();
+          const cro = isCro() ? String(profile.cro_name || "").trim() : $("croFilter").value;
+          const seen = new Set(rows.map(row => String(row.account_no || "").trim()));
+          customerRows.forEach(customer => {
+            const accountNo = String(customer.account_no || "").trim();
+            if (!accountNo || seen.has(accountNo) || (cro && String(customer.cro || "").trim() !== cro)) return;
+            seen.add(accountNo);
+            rows.push({
+              account_no: accountNo,
+              account_title: customer.account_title,
+              mobile_number: customer.mobile_number,
+              cro: customer.cro,
+              due_month: monthIso(),
+              due_amt: 0,
+              paid_amt: 0,
+              balance_due: 0,
+              overdue_total: 0,
+              installments: [],
+              promise: null,
+              last_reminder: null
+            });
+          });
+          render();
+          loadMainLedgerBalance(customerRows);
+        } catch (error) {
+          mainLedgerBalanceError = error.message;
+          renderStats();
+          showNotice("Could not load all customer accounts: " + error.message, true);
+        }
       } catch (error) {
         rows = [];
         render();
