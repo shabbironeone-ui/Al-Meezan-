@@ -33,6 +33,14 @@
   .crow{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 12px;background:var(--bg);border-radius:10px}
   .crow.chk{cursor:pointer}.crow.chk input{width:auto;min-height:0;margin-right:6px}.crow b{font-variant-numeric:tabular-nums}
   .sch{margin-bottom:10px}.sch h4{margin:4px 0 8px;font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+  .cash-history-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
+  .cash-history-head h3{margin:0}.cash-history-head small{color:var(--muted)}
+  .cash-history-total{font-size:18px;color:var(--brand-dark);font-variant-numeric:tabular-nums}
+  .cash-history table{min-width:620px}
+  .cash-history-filters{display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-bottom:10px}
+  .cash-history-filters div{width:150px}
+  .cash-history-filters .cash-history-limit{width:110px}
+  .cash-history-invoice{border:0;background:none;padding:0;color:var(--brand-dark);font-weight:700;text-decoration:underline;cursor:pointer}
   #printArea{display:none}
   @media print{body>*:not(#printArea){display:none!important}#printArea{display:block;font:13px/1.45 Arial,sans-serif;color:#000;padding:8mm}#printArea table{width:100%;border-collapse:collapse;min-width:0;margin:8px 0}#printArea th,#printArea td{border-bottom:1px solid #999;padding:4px 2px;font-size:12px}#printArea h2{margin:0}}
 </style>
@@ -56,6 +64,19 @@
     <div id="lines"></div>
     <button class="btn soft" id="addLine" style="width:100%;margin-bottom:12px">＋ Add item</button>
     <div class="card" id="colCard" hidden><div id="cashRow"><label for="colMode">Cash sale received in</label><select id="colMode"></select></div></div>
+    <div class="card cash-history" id="cashHistory" hidden>
+      <div class="cash-history-head"><h3>Cash sale history</h3><div><small>Latest 10 cash sales</small><div class="cash-history-total" id="cashHistoryTotal">Rs 0</div></div></div>
+      <div class="cash-history-filters">
+        <div><label for="cashHistoryFrom">From</label><input type="date" id="cashHistoryFrom"></div>
+        <div><label for="cashHistoryTo">To</label><input type="date" id="cashHistoryTo"></div>
+        <div class="cash-history-limit"><label for="cashHistoryLimit">Show</label><select id="cashHistoryLimit"><option value="10" selected>10 sales</option><option value="25">25 sales</option><option value="50">50 sales</option><option value="all">All</option></select></div>
+        <button class="btn sm ghost" type="button" id="cashHistoryClear">Clear dates</button>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Invoice</th><th>Date</th><th>Customer</th><th>Payment mode</th><th class="num">Items</th><th class="num">Amount</th></tr></thead>
+        <tbody id="cashHistoryBody"><tr><td colspan="6" class="empty">Loading cash sales...</td></tr></tbody>
+      </table></div>
+    </div>
     <div class="card" id="planCard" data-feature="show_installment_plan"><h3 style="margin-bottom:2px">Installment plan</h3><p id="planSub" style="margin:0 0 10px;color:var(--muted);font-size:13px"></p>
       <div class="table-wrap"><table style="min-width:340px"><thead><tr><th>#</th><th>Month</th><th class="num">Due (Rs)</th><th>Note</th></tr></thead><tbody id="planBody"></tbody></table></div></div>
     <div class="sumbar"><div class="k" data-feature="show_entry_totals"><div><small>Items</small><b id="sCnt">0</b></div><div><small>Advance</small><b id="sAdv">0</b></div><div id="kInst"><small>Installment / month</small><b id="sInst">0</b></div><div class="g"><small>Grand total</small><b id="sTot">Rs 0</b></div></div>
@@ -94,6 +115,12 @@
     <div class="wide"><label for="saleReturnReason">Reason (optional)</label><input id="saleReturnReason" maxlength="250"></div>
   </div><small class="err" id="saleReturnErr"></small><p style="font-size:12px;color:var(--muted)">Returned goods will be added back to stock and the sale/customer balance reduced. Any cash refund is recorded separately in Accounts.</p>
   <div class="sh-foot"><button class="btn ghost" type="button" data-return-close>Cancel</button><button class="btn" type="submit">Save sales return</button></div></form></dialog>
+<dialog id="cashSaleDetail" class="sheet"><div class="sh-head"><div><h2 id="cashDetailTitle">Cash sale detail</h2><p id="cashDetailMeta"></p></div><button class="x" data-cash-detail-close aria-label="Close">✕</button></div>
+  <div class="sh-body">
+    <div class="table-wrap"><table style="min-width:680px"><thead><tr><th>Product</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th><th class="num">Processing fee</th><th>Remarks</th></tr></thead><tbody id="cashDetailBody"></tbody></table></div>
+    <p style="margin:12px 0 0;font-size:18px"><b id="cashDetailTotal"></b></p>
+  </div>
+  <div class="sh-foot"><button class="btn ghost" type="button" data-cash-detail-close>Close</button><button class="btn" type="button" id="cashDetailPrint">Print invoice</button></div></dialog>
 <div id="printArea"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -194,7 +221,7 @@ document.addEventListener("click", e => { const d = e.target.closest("dialog"); 
 /* ---------- mode / customer ---------- */
 function setMode(m) {
   mode = m; document.querySelectorAll("#seg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.m === m));
-  const cash = m === "cash"; $("gAcc").hidden = cash; $("kInst").hidden = cash; $("gName").hidden = !cash; $("gInv").hidden = !cash || !!editing; $("cinfo").className = "cinfo";
+  const cash = m === "cash"; $("gAcc").hidden = cash; $("kInst").hidden = cash; $("gName").hidden = !cash; $("gInv").hidden = !cash || !!editing; $("cashHistory").hidden = !cash; $("cinfo").className = "cinfo";
   document.querySelectorAll("#lines .line").forEach(l => { l.querySelectorAll(".plan,.adv").forEach(x => x.closest("div").hidden = cash); calc(l); });
 }
 $("seg").onclick = e => { const b = e.target.closest("button"); if (b && !editing) setMode(b.dataset.m); };
@@ -326,12 +353,97 @@ $("btnSave").onclick = () => ERP.ui.busy($("btnSave"), async () => {
 $("cancelEdit").onclick = resetForm;
 
 /* ---------- history ---------- */
+async function loadCashHistory() {
+  $("cashHistoryBody").innerHTML = '<tr><td colspan="6" class="empty">Loading cash sales...</td></tr>';
+  try {
+    const rows = await ERP.db.sales.recent({
+      from: $("cashHistoryFrom").value,
+      to: $("cashHistoryTo").value
+    });
+    const groups = new Map();
+    rows.filter(row => /^INV-/i.test(String(row.account_no || ""))).forEach(row => {
+      const key = String(row.account_no || "");
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(row);
+    });
+    const limit = $("cashHistoryLimit").value;
+    const sales = limit === "all" ? [...groups] : [...groups].slice(0, Number(limit) || 10);
+    const dateFilter = $("cashHistoryFrom").value || $("cashHistoryTo").value;
+    document.querySelector("#cashHistory .cash-history-head small").textContent =
+      dateFilter
+        ? `Filtered history · ${limit === "all" ? "all sales" : "showing " + limit}`
+        : `Latest ${limit === "all" ? "cash sales" : limit + " cash sales"}`;
+    const selectedTotal = [...groups].reduce((sum, [, items]) => sum + saleContractTotal(items), 0);
+    $("cashHistoryTotal").textContent = "Selected total: Rs " + M(selectedTotal);
+    $("cashHistoryBody").innerHTML = sales.map(([, items]) => {
+      const row = items[0];
+      const amount = saleContractTotal(items);
+      const itemQty = items.filter(item => !item.return_of_id).reduce((sum, item) => sum + N(item.qty), 0);
+      return `<tr><td><button type="button" class="cash-history-invoice" data-cash-invoice="${E(row.account_no)}">${E(row.account_no)}</button></td><td>${E(row.date)}</td><td>${E(row.account_title)}</td><td>${E(row.pay_mode || "-")}</td><td class="num">${M(itemQty)}</td><td class="num"><b>Rs ${M(amount)}</b></td></tr>`;
+    }).join("") || '<tr><td colspan="6" class="empty">No cash sales yet.</td></tr>';
+  } catch (e) {
+    $("cashHistoryBody").innerHTML = `<tr><td colspan="6" class="empty">${E(e.message)}</td></tr>`;
+    $("cashHistoryTotal").textContent = "Selected total: Rs 0";
+  }
+}
+$("cashHistoryFrom").onchange = () => {
+  if ($("cashHistoryTo").value && $("cashHistoryTo").value < $("cashHistoryFrom").value) $("cashHistoryTo").value = $("cashHistoryFrom").value;
+  loadCashHistory();
+};
+$("cashHistoryTo").onchange = () => {
+  if ($("cashHistoryFrom").value && $("cashHistoryFrom").value > $("cashHistoryTo").value) $("cashHistoryFrom").value = $("cashHistoryTo").value;
+  loadCashHistory();
+};
+$("cashHistoryLimit").onchange = loadCashHistory;
+$("cashHistoryClear").onclick = () => {
+  $("cashHistoryFrom").value = "";
+  $("cashHistoryTo").value = "";
+  $("cashHistoryLimit").value = "10";
+  loadCashHistory();
+};
+let CASH_DETAIL_ACC = null;
+async function openCashSaleDetail(acc) {
+  CASH_DETAIL_ACC = acc;
+  $("cashDetailBody").innerHTML = '<tr><td colspan="6" class="empty">Loading...</td></tr>';
+  $("cashDetailTitle").textContent = "Cash sale · " + acc;
+  $("cashDetailMeta").textContent = "";
+  $("cashDetailTotal").textContent = "";
+  $("cashSaleDetail").showModal();
+  try {
+    const rows = await ERP.db.sales.list({ accNo: acc });
+    if (!rows.length) throw new Error("Cash sale not found.");
+    const originals = rows.filter(row => !row.return_of_id);
+    const row = originals[0] || rows[0];
+    $("cashDetailMeta").textContent = `${row.date} · ${row.account_title || "Cash Customer"} · ${row.pay_mode || "-"}`;
+    $("cashDetailBody").innerHTML = rows.map(item => {
+      const isReturn = !!item.return_of_id;
+      return `<tr class="${isReturn ? "return-row" : ""}"><td>${isReturn ? '<span class="badge warn">Return</span> ' : ""}${E(item.model)} <small style="color:var(--muted)">${E(item.company_name)} ${E(item.color)}</small></td><td class="num">${M(item.qty)}</td><td class="num">${M(item.sales_rate)}</td><td class="num">${M(saleLineTotal(item))}</td><td class="num">${M(item.processing_fee)}</td><td>${E(item.remarks || "-")}</td></tr>`;
+    }).join("");
+    $("cashDetailTotal").textContent = "Grand total: Rs " + M(saleContractTotal(rows));
+  } catch (e) {
+    $("cashDetailBody").innerHTML = `<tr><td colspan="6" class="empty">${E(e.message)}</td></tr>`;
+  }
+}
+$("cashHistoryBody").onclick = e => {
+  const invoice = e.target.closest("[data-cash-invoice]");
+  if (invoice) openCashSaleDetail(invoice.dataset.cashInvoice);
+};
+$("cashSaleDetail").addEventListener("click", e => {
+  if (e.target.closest("[data-cash-detail-close]")) $("cashSaleDetail").close();
+});
+$("cashDetailPrint").onclick = () => {
+  if (CASH_DETAIL_ACC) {
+    $("cashSaleDetail").close();
+    slip(CASH_DETAIL_ACC, false);
+  }
+};
 async function loadHist() {
   $("hList").innerHTML = '<div class="card"><div class="skeleton" style="width:60%"></div></div>';
   try {
     HIST = await ERP.db.sales.recent({ from: $("hFrom").value, to: $("hTo").value });
     RETURNED_SALES = await ERP.db.sales.returnedQuantities(HIST.filter(row => !row.return_of_id).map(row => row.id));
     renderHist();
+    loadCashHistory();
   } catch (e) { $("hList").innerHTML = `<div class="empty">${E(e.message)}</div>`; }
 }
 function setHistPeriod(period) {
@@ -406,21 +518,35 @@ $("saleReturnForm").onsubmit = e => {
     } catch (error) { $("saleReturnErr").textContent = error.message; }
   });
 };
+async function editSaleAccount(acc) {
+  if (!ERP.auth.can("edit", "sales")) return ERP.ui.toast("You do not have permission to edit sales.", "err");
+  try {
+    const rows = await ERP.db.sales.list({ accNo: acc });
+    if (!rows.length) return ERP.ui.toast("Sale not found: " + acc, "err");
+    const cash = /^INV-/i.test(acc);
+    $("tNew").click(); editing = acc; setMode(cash ? "cash" : "inst"); $("seg").style.opacity = .5; $("lines").innerHTML = "";
+    $("sDate").value = rows[0].date; $("sAcc").value = acc; $("sAcc").readOnly = true; $("sName").value = rows[0].account_title || "";
+    origEdit = { date: rows[0].date, next: rows[0].next_inst_month };
+    rows.forEach(row => addLine(row));
+    if (rows[0].pay_mode && ![...$("colMode").options].some(option => option.value === rows[0].pay_mode)) $("colMode").add(new Option(rows[0].pay_mode + " (legacy)", rows[0].pay_mode));
+    $("colMode").value = rows[0].pay_mode || PM.cash[0] || PM.bank[0] || "";
+    if (!cash) {
+      curCust = CUST.get(acc.trim()) || { account_title: rows[0].account_title, approved_by: rows[0].approved_by, balance: 0 };
+      $("cinfo").className = "cinfo on";
+      $("cinfo").innerHTML = `<b>${E(rows[0].account_title)}</b> (editing saved sale)`;
+    }
+    $("gInv").hidden = true; $("editBar").hidden = false; $("editTxt").textContent = `Editing ${acc}. Saving replaces the whole sale and its stock entry.`;
+    totals(); window.scrollTo(0, 0);
+  } catch (error) { ERP.ui.toast(error.message, "err"); }
+}
 $("hList").onclick = async e => {
   const art = e.target.closest(".po"); if (!art) return; const acc = art.dataset.a, act = e.target.closest("[data-do]");
   if (!act) { if (e.target.closest("a")) return; const b = art.querySelector(".po-b"); b.hidden = !b.hidden; if (!b.hidden) loadSch(b.querySelector(".sch")); return; }
   if (act.dataset.do === "return-item") return openSalesReturn(act.dataset.id);
   if (act.dataset.do === "print") return slip(acc);
   if (act.dataset.do === "sched") return openSchedule(acc, art.querySelector(".po-h b").textContent);
-  if (act.dataset.do === "edit") {
-    try { const rows = await ERP.db.sales.list({ accNo: acc }); if (!rows.length) return; const cash = /^INV-/i.test(acc);
-      $("tNew").click(); editing = acc; setMode(cash ? "cash" : "inst"); $("seg").style.opacity = .5; $("lines").innerHTML = ""; $("sDate").value = rows[0].date; $("sAcc").value = acc; $("sAcc").readOnly = true; $("sName").value = rows[0].account_title || ""; origEdit = { date: rows[0].date, next: rows[0].next_inst_month };
-      rows.forEach(r => addLine(r));
-      if (rows[0].pay_mode && ![...$("colMode").options].some(o => o.value === rows[0].pay_mode)) $("colMode").add(new Option(rows[0].pay_mode + " (legacy)", rows[0].pay_mode));
-      $("colMode").value = rows[0].pay_mode || PM.cash[0] || PM.bank[0] || "";
-      if (!cash) { curCust = CUST.get(acc.trim()) || { account_title: rows[0].account_title, approved_by: rows[0].approved_by, balance: 0 }; $("cinfo").className = "cinfo on"; $("cinfo").innerHTML = `<b>${E(rows[0].account_title)}</b> (editing saved sale)`; }
-      $("gInv").hidden = true; $("editBar").hidden = false; $("editTxt").textContent = `Editing ${acc}. Saving replaces the whole sale and its stock entry.`; totals(); window.scrollTo(0, 0); } catch (er) { ERP.ui.toast(er.message, "err"); }
-  } else if (confirm(`Delete sale ${acc}? Its stock-out entries are removed too.`)) { try { await ERP.db.sales.remove(acc); ERP.ui.toast("Sale deleted"); loadHist(); } catch (er) { ERP.ui.toast(er.message, "err"); } }
+  if (act.dataset.do === "edit") return editSaleAccount(acc);
+  if (confirm(`Delete sale ${acc}? Its stock-out entries are removed too.`)) { try { await ERP.db.sales.remove(acc); ERP.ui.toast("Sale deleted"); loadHist(); } catch (er) { ERP.ui.toast(er.message, "err"); } }
 };
 $("hPreset").onchange = () => { setHistPeriod($("hPreset").value); loadHist(); };
 ["hFrom", "hTo"].forEach(i => $(i).onchange = () => { $("hPreset").value = "custom"; loadHist(); });
@@ -636,7 +762,9 @@ $("tList").onclick = () => { $("tList").setAttribute("aria-selected", true); $("
   } catch (e) {
     ERP.ui.toast("Could not load stock products: " + e.message, "err");
   }
-  loadHist();
+  await loadHist();
+  const editAccNo = new URLSearchParams(location.search).get("editAccNo");
+  if (editAccNo) await editSaleAccount(editAccNo);
 })();
 </script>
 </body>
