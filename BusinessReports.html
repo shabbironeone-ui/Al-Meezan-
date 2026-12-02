@@ -16,6 +16,7 @@
   .kpis{display:grid;gap:9px;grid-template-columns:1fr 1fr}
   @media(min-width:760px){.kpis{grid-template-columns:repeat(3,1fr)}}
   @media(min-width:1120px){.kpis{grid-template-columns:repeat(5,1fr)}}
+  .pnl-split-kpis{grid-template-columns:1fr 1fr}
   .kpi{margin:0;border-left:4px solid var(--brand);min-width:0}
   .kpi small{display:block;color:var(--muted);font-weight:600}
   .kpi b{display:block;font-size:clamp(17px,3vw,23px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
@@ -50,8 +51,13 @@
   .comparison-card .compare-change.good{color:#047857}
   .comparison-card .compare-change.bad{color:#b91c1c}
   .comparison-card .compare-change.neutral{color:var(--muted)}
+  .comparison-card .compare-values{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+  .comparison-card .compare-values div{min-width:0;padding:8px;background:#f8fafc;border-radius:8px}
+  .comparison-card .compare-values span{display:block;color:var(--muted);font-size:11px}
+  .comparison-card .compare-values b{display:block;margin-top:2px;font-size:14px;font-variant-numeric:tabular-nums}
   .comparison-card .compare-detail{display:flex;justify-content:space-between;gap:8px;margin-top:8px;font-size:12px;color:var(--muted)}
   .comparison-card .compare-detail b{color:var(--ink);font-variant-numeric:tabular-nums}
+  @media(min-width:1200px){.comparison-grid{grid-template-columns:repeat(4,1fr)}}
   [hidden]{display:none!important}
   @media print{
     .toolbar,.tabs,.actions,.links,.appbar .bar-actions{display:none!important}
@@ -100,6 +106,10 @@
   <section class="report-panel" id="panel-pnl" hidden>
     <div class="warning"><b>Management estimate, not a statutory P&amp;L:</b> Cost of goods sold uses costs posted to the stock ledger. Only configured income heads and recorded expense heads are included. Customer collections, supplier payments, loans and investor capital are not treated as revenue or expenses.</div>
     <div class="kpis" id="pnlKpis"></div>
+    <div class="report-grid two" style="margin-top:12px">
+      <article class="card report-card"><h2>Cash sales · Profit &amp; Loss</h2><div class="kpis pnl-split-kpis" id="cashPnlKpis"></div></article>
+      <article class="card report-card"><h2>Installment sales · Profit &amp; Loss</h2><div class="kpis pnl-split-kpis" id="installmentPnlKpis"></div></article>
+    </div>
     <div id="pnlCoverage" class="warning" hidden></div>
     <article class="card report-card" style="margin-top:12px"><h2>Profit &amp; Loss · selected period</h2><div class="table-wrap"><table><thead><tr><th>Line item</th><th class="num">Amount (Rs)</th></tr></thead><tbody id="pnlBody"></tbody></table></div>
       <p class="note">Sales return rows reduce sales and related processing fees. Purchase returns reduce stock purchases and supplier balances; purchases are inventory movements, not an immediate P&amp;L expense. P&amp;L expenses come from Expense vouchers and payments assigned to configured expense heads.</p>
@@ -107,7 +117,7 @@
     <article class="card report-card" style="margin-top:12px"><h2>Operating expense heads</h2><div class="table-wrap"><table><thead><tr><th>Head</th><th class="num">Entries</th><th class="num">Amount (Rs)</th></tr></thead><tbody id="expenseBody"></tbody></table></div></article>
   </section>
   <section class="report-panel" id="panel-sales" hidden>
-    <article class="card report-card" style="margin-bottom:12px"><h2>Sales growth comparisons</h2><p class="note">Compares net sales through the selected end date with the same elapsed days in the previous month, quarter and year. Returns reduce net sales.</p><div id="salesComparisons" class="comparison-grid"></div></article>
+    <article class="card report-card" style="margin-bottom:12px"><h2>Sales growth comparisons</h2><p class="note">Compares month over month, quarter over quarter, and the selected month with the same month last year. Returns reduce net sales.</p><div id="salesComparisons" class="comparison-grid"></div></article>
     <div class="kpis" id="salesKpis"></div>
     <div class="report-grid two" style="margin-top:12px">
       <article class="card report-card"><h2>Top product categories</h2><div class="table-wrap"><table><thead><tr><th>Category</th><th class="num">Units</th><th class="num">Net sales (Rs)</th></tr></thead><tbody id="categoryBody"></tbody></table></div></article>
@@ -157,15 +167,29 @@ function comparisonRanges(endDate, unit) {
     currentStart = new Date(year, quarterStartMonth, 1, 12);
     previousStart = new Date(year, quarterStartMonth - 3, 1, 12);
     previousEnd = new Date(year, quarterStartMonth, 0, 12);
-  } else {
+  } else if (unit === "ytd") {
     currentStart = new Date(year, 0, 1, 12);
     previousStart = new Date(year - 1, 0, 1, 12);
-    previousEnd = new Date(year, 0, 0, 12);
+    previousEnd = new Date(year - 1, month, end.getDate(), 12);
+    const lastDayPreviousMonth = new Date(year - 1, month + 1, 0, 12);
+    if (previousEnd > lastDayPreviousMonth) previousEnd.setTime(lastDayPreviousMonth.getTime());
+  } else {
+    currentStart = new Date(year, month, 1, 12);
+    previousStart = new Date(year - 1, month, 1, 12);
+    previousEnd = new Date(year - 1, month + 1, 0, 12);
   }
-  const elapsedDays = Math.floor((end - currentStart) / 86400000);
-  const previousComparableEnd = new Date(previousStart);
-  previousComparableEnd.setDate(previousComparableEnd.getDate() + elapsedDays);
-  if (previousComparableEnd > previousEnd) previousComparableEnd.setTime(previousEnd.getTime());
+  let previousComparableEnd = new Date(previousEnd);
+  if (unit === "ytd") {
+    previousComparableEnd = new Date(previousEnd);
+  } else if (unit !== "year") {
+    const elapsedDays = Math.floor((end - currentStart) / 86400000);
+    previousComparableEnd = new Date(previousStart);
+    previousComparableEnd.setDate(previousComparableEnd.getDate() + elapsedDays);
+    if (previousComparableEnd > previousEnd) previousComparableEnd.setTime(previousEnd.getTime());
+  } else {
+    const comparableDay = Math.min(end.getDate(), previousEnd.getDate());
+    previousComparableEnd = new Date(year - 1, month, comparableDay, 12);
+  }
   return {
     current: { from: localDate(currentStart), to: endDate },
     previous: { from: localDate(previousStart), to: localDate(previousComparableEnd) }
@@ -185,7 +209,8 @@ function renderSalesComparisons(rows, endDate) {
   const options = [
     ["month", "Month over month"],
     ["quarter", "Quarter over quarter"],
-    ["year", "Year over year"]
+    ["year", "Same month last year"],
+    ["ytd", "Year till date"]
   ];
   $("salesComparisons").innerHTML = options.map(([unit, label]) => {
     const ranges = comparisonRanges(endDate, unit);
@@ -196,7 +221,7 @@ function renderSalesComparisons(rows, endDate) {
       : previous.net === 0 && current.net > 0 ? "New"
         : previous.net === 0 && current.net === 0 ? "—" : "N/A";
     const tone = delta > 0 ? "good" : delta < 0 ? "bad" : "neutral";
-    return `<article class="card comparison-card"><h3>${label}</h3><p class="compare-period">Current ${E(periodLabel(ranges.current.from, ranges.current.to))}<br>Previous ${E(periodLabel(ranges.previous.from, ranges.previous.to))}</p><div class="compare-value">${E(rupees(current.net))}</div><div class="compare-change ${tone}">${change} · ${delta >= 0 ? "+" : "−"}${E(rupees(Math.abs(delta)))} vs previous</div><div class="compare-detail"><span>Invoices</span><b>${M(current.invoices)} vs ${M(previous.invoices)}</b></div><div class="compare-detail"><span>Units</span><b>${M(current.units)} vs ${M(previous.units)}</b></div></article>`;
+    return `<article class="card comparison-card"><h3>${label}</h3><p class="compare-period">Current ${E(periodLabel(ranges.current.from, ranges.current.to))}<br>Previous ${E(periodLabel(ranges.previous.from, ranges.previous.to))}</p><div class="compare-values"><div><span>Current total sales</span><b>${E(rupees(current.net))}</b></div><div><span>Previous total sales</span><b>${E(rupees(previous.net))}</b></div></div><div class="compare-change ${tone}">${change} · ${delta >= 0 ? "+" : "−"}${E(rupees(Math.abs(delta)))} vs previous</div><div class="compare-detail"><span>Invoices</span><b>${M(current.invoices)} vs ${M(previous.invoices)}</b></div><div class="compare-detail"><span>Units</span><b>${M(current.units)} vs ${M(previous.units)}</b></div></article>`;
   }).join("");
 }
 function setRange(preset) {
@@ -301,7 +326,37 @@ function render() {
   const grossProfit = coverageGap > 0 ? null : netSales + fees + otherIncome - cogs;
   const operatingProfit = grossProfit == null ? null : grossProfit - expenses;
 
-  renderPnl({ grossSales, returnSales, netSales, fees, otherIncome, cogsOut, cogsReturned, cogs, grossProfit, expenses, operatingProfit, incomeRows, expenseRows, unclassifiedInflows, unclassifiedPayments, coverageGap, saleUnits, postedSaleUnits });
+  const cashRows = sales.filter(row => /^INV-/i.test(String(row.account_no || "")));
+  const installmentRows = sales.filter(row => !/^INV-/i.test(String(row.account_no || "")));
+  const splitPnl = (selectedRows, selectedType) => {
+    const accounts = new Set(selectedRows.map(row => String(row.account_no || "").trim()).filter(Boolean));
+    const originalRows = selectedRows.filter(row => !row.return_of_id);
+    const returnRows = selectedRows.filter(row => row.return_of_id);
+    const grossSales = originalRows.reduce((sum, row) => sum + N(row.sales_amt), 0);
+    const returnSales = -returnRows.reduce((sum, row) => sum + N(row.sales_amt), 0);
+    const netSales = total(selectedRows, "sales_amt");
+    const fees = total(selectedRows, "processing_fee");
+    const matchingOut = stockPeriod.filter(row => row.reference_type === "SALE" &&
+      accounts.has(String(row.reference_id || "").trim()));
+    const matchingReturned = stockPeriod.filter(row => row.reference_type === "SALE_RETURN" &&
+      accounts.has(String(row.reference_id || "").trim()));
+    const cogsOut = matchingOut.reduce((sum, row) => sum + Math.abs(N(row.total_cost)), 0);
+    const cogsReturned = matchingReturned.reduce((sum, row) => sum + Math.abs(N(row.total_cost)), 0);
+    const cogs = cogsOut - cogsReturned;
+    const soldUnits = originalRows.reduce((sum, row) => sum + N(row.qty), 0);
+    const costedUnits = matchingOut.filter(row => Math.abs(N(row.total_cost)) > 0).reduce((sum, row) => sum + N(row.qty_out), 0);
+    const uncostedReturns = matchingReturned.filter(row => Math.abs(N(row.total_cost)) === 0).reduce((sum, row) => sum + N(row.qty_in), 0);
+    const coverageGap = Math.max(0, soldUnits - costedUnits) + uncostedReturns;
+    return {
+      type: selectedType, grossSales, returnSales, netSales, fees, cogsOut, cogsReturned, cogs,
+      grossProfit: coverageGap > 0 ? null : netSales + fees - cogs,
+      coverageGap, soldUnits, costedUnits
+    };
+  };
+  const cashPnl = splitPnl(cashRows, "cash");
+  const installmentPnl = splitPnl(installmentRows, "installment");
+
+  renderPnl({ grossSales, returnSales, netSales, fees, otherIncome, cogsOut, cogsReturned, cogs, grossProfit, expenses, operatingProfit, incomeRows, expenseRows, unclassifiedInflows, unclassifiedPayments, coverageGap, saleUnits, postedSaleUnits, cashPnl, installmentPnl });
   renderSales(sales, DATA.salesHistory, DATA.to);
   const inventory = renderInventory(products, stockBalance, stockHistory);
   renderOverview({ netSales, operatingProfit, customerOutstanding, totalCashIn, totalCashOut, inventory, sales, daybook, expenses, cogs });
@@ -312,6 +367,15 @@ function renderPnl(p) {
     metricCard("Gross profit · recorded stock cost", costsComplete ? p.grossProfit : null, costsComplete ? p.grossProfit >= 0 ? "good" : "bad" : "warn") +
     statCard("Recorded operating expenses", p.expenses, "warn") +
     metricCard("Estimated operating profit", costsComplete ? p.operatingProfit : null, costsComplete ? p.operatingProfit >= 0 ? "good" : "bad" : "warn");
+  const splitCard = pnl => {
+    const complete = pnl.coverageGap <= 0;
+    return statCard("Net sales", pnl.netSales, "info") +
+      statCard("Processing fees", pnl.fees, "info") +
+      statCard("Recorded stock cost", pnl.cogs, "warn") +
+      metricCard("Gross profit / loss", complete ? pnl.grossProfit : null, complete ? pnl.grossProfit >= 0 ? "good" : "bad" : "warn");
+  };
+  $("cashPnlKpis").innerHTML = splitCard(p.cashPnl);
+  $("installmentPnlKpis").innerHTML = splitCard(p.installmentPnl);
   const lines = [
     ["Gross merchandise sales", p.grossSales], ["Less: sales returns", -p.returnSales], ["Net merchandise sales", p.netSales, true],
     ["Processing fees (net of returns)", p.fees], ["Configured other income", p.otherIncome],
@@ -493,10 +557,32 @@ $("btnExport").onclick = () => {
     const uncostedReturn = DATA.stockPeriod.filter(row => row.reference_type === "SALE_RETURN" && Math.abs(N(row.total_cost)) === 0)
       .reduce((sum, row) => sum + N(row.qty_in), 0);
     const profitAvailable = sold <= costed && uncostedReturn <= 0;
+    const splitRows = type => {
+      const saleRows = sales.filter(row => type === "cash"
+        ? /^INV-/i.test(String(row.account_no || ""))
+        : !/^INV-/i.test(String(row.account_no || "")));
+      const accounts = new Set(saleRows.map(row => String(row.account_no || "").trim()).filter(Boolean));
+      const revenue = total(saleRows, "sales_amt");
+      const fees = total(saleRows, "processing_fee");
+      const out = DATA.stockPeriod.filter(row => row.reference_type === "SALE" && accounts.has(String(row.reference_id || "").trim()))
+        .reduce((sum, row) => sum + Math.abs(N(row.total_cost)), 0);
+      const returned = DATA.stockPeriod.filter(row => row.reference_type === "SALE_RETURN" && accounts.has(String(row.reference_id || "").trim()))
+        .reduce((sum, row) => sum + Math.abs(N(row.total_cost)), 0);
+      const soldUnits = saleRows.filter(row => !row.return_of_id).reduce((sum, row) => sum + N(row.qty), 0);
+      const matchingMoves = DATA.stockPeriod.filter(row => row.reference_type === "SALE" && accounts.has(String(row.reference_id || "").trim()));
+      const costedUnits = matchingMoves.filter(row => Math.abs(N(row.total_cost)) > 0).reduce((sum, row) => sum + N(row.qty_out), 0);
+      const grossAvailable = soldUnits <= costedUnits;
+      return { revenue, fees, cost: out - returned, gross: grossAvailable ? revenue + fees - (out - returned) : null };
+    };
+    const cash = splitRows("cash"), installment = splitRows("installment");
     rows = [["Net merchandise sales", revenue], ["Processing fees", fees], ["Configured other income", income],
       ["Cost of goods sold", -(out - returned)], ["Operating expenses", -expense],
       ["Estimated gross profit", profitAvailable ? revenue + fees + income - (out - returned) : ""],
-      ["Estimated operating profit", profitAvailable ? revenue + fees + income - (out - returned) - expense : ""]]
+      ["Estimated operating profit", profitAvailable ? revenue + fees + income - (out - returned) - expense : ""],
+      ["Cash sales - net merchandise sales", cash.revenue], ["Cash sales - processing fees", cash.fees],
+      ["Cash sales - recorded stock cost", cash.cost], ["Cash sales - gross profit / loss", cash.gross],
+      ["Installment sales - net merchandise sales", installment.revenue], ["Installment sales - processing fees", installment.fees],
+      ["Installment sales - recorded stock cost", installment.cost], ["Installment sales - gross profit / loss", installment.gross]]
       .map(([line_item, amount]) => ({ line_item, amount, status: profitAvailable ? "Cost coverage complete" : "Unavailable: missing stock costs" }));
   }
   ERP.ui.downloadCSV(filename, rows);
