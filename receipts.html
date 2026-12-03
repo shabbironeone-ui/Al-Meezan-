@@ -1238,7 +1238,9 @@ $("eDel").onclick = async () => {
     populateBankFilter_();
     $("entryTypeFilter").onchange();
   } catch (e) { ERP.ui.toast("Could not load dropdown values from Settings: " + e.message, "err"); }
-  setPreset("today"); load();
+  setPreset("today");
+  $("preset").value = "custom";
+  load();
 })();
 </script>
 </body>
