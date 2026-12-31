@@ -107,6 +107,7 @@ dialog.sheet::backdrop{background:rgba(15,23,42,.5)}
 .sh-foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--line);background:#f8fafc}
 .cand{display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:6px;font:inherit;cursor:pointer}
 .cand:hover{border-color:var(--brand)}.cand.same{border-color:#10b981;background:#ecfdf5}
+.cand input{width:auto;flex:0 0 auto}.cand span{min-width:0}.cand .cand-amount{text-align:right;white-space:nowrap}.match-selection{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;font-size:13px;color:var(--muted)}
 .upload-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.upload-tools small{color:var(--muted)}
 .rw{display:grid;gap:6px;grid-template-columns:1fr 1fr;margin-bottom:8px;padding:10px;background:#f8fafc;border:1px solid var(--line);border-radius:10px}
 .rw .wide{grid-column:1/-1}
@@ -164,7 +165,7 @@ dialog.upload-overlay::backdrop{background:rgba(15,23,42,.58);backdrop-filter:bl
   <div id="recon" data-view="books">
     <div class="rgrid">
       <div class="pane-title" data-side="books"><h3>📒 In our books (Day Book)</h3>
-        <span class="match-filters"><label><input type="checkbox" id="booksMatched" checked> Matched</label><label><input type="checkbox" id="booksUnmatched" checked> Unmatched</label><label title="Receipts with the same receipt no. are shown as one total (Advance processing fee and 1st installment are never merged)"><input type="checkbox" id="booksMerge" checked> Merge same receipt no.</label></span></div>
+        <span class="match-filters"><label><input type="checkbox" id="booksMatched" checked> Matched</label><label><input type="checkbox" id="booksUnmatched" checked> Unmatched</label><label title="Merge matching receipt numbers and distinct sale-time payment components for the same customer, date, and account."><input type="checkbox" id="booksMerge" checked> Merge receipts</label></span></div>
       <div class="pane-title" data-side="bank"><h3>🏦 On the bank statement</h3>
         <span class="match-filters"><label><input type="checkbox" id="bankMatched" checked> Matched</label><label><input type="checkbox" id="bankUnmatched" checked> Unmatched</label></span></div>
     </div>
@@ -208,7 +209,7 @@ const $ = id => document.getElementById(id), E = ERP.ui.esc, M = ERP.ui.money, N
 const BANK_STAGE_KEY = "erp_reconciliation_bank_stage_v1";
 sessionStorage.removeItem("erp_reconciliation_daybook_stage_v1");
 const SORT = { key: "date", dir: 1 };
-let PM = { cash: [], bank: [], all: [] }, acct = "", EN = [], OPEN = new Map(), BANK_RAW = [], BANK = [], MATCH = new Set(), cur = null, pendingImportAccount = "", SUMMARY_ROWS = [], SUMMARY_VISIBLE_ROWS = [], SUMMARY_SELECTED_KEYS = new Set(), SUMMARY_SIDE = "", SUMMARY_FLOW = "", summarySelectedForEdit_ = [];
+let PM = { cash: [], bank: [], all: [] }, acct = "", EN = [], SALE_GROUP_KEYS = new Map(), CUSTOM_MATCH_KEYS = new Map(), OPEN = new Map(), BANK_RAW = [], BANK = [], MATCH = new Set(), MATCH_CANDIDATES = [], MATCH_SELECTED = new Set(), cur = null, pendingImportAccount = "", SUMMARY_ROWS = [], SUMMARY_VISIBLE_ROWS = [], SUMMARY_SELECTED_KEYS = new Set(), SUMMARY_SIDE = "", SUMMARY_FLOW = "", summarySelectedForEdit_ = [];
 document.addEventListener("click", e => { const d = e.target.closest("dialog"); if (e.target.closest("[data-close]") && d) d.close(); });
 $("uploadOverlay").addEventListener("cancel", event => event.preventDefault());
 $("uploadOverlayOk").onclick = () => $("uploadOverlay").close();
@@ -233,6 +234,21 @@ function showUploadResult_(success, message) {
 const nextPaint_ = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
 const days = (a, b) => Math.abs((new Date(a + "T12:00") - new Date(b + "T12:00")) / 864e5);
 const sg = e => N(e.money_in) - N(e.money_out), kk = e => e.src + ":" + e.rid;
+function bankMatchParts_(bank) {
+  const parts = Array.isArray(bank.match_parts) ? bank.match_parts.filter(part => part && part.src && part.rid != null) : [];
+  return parts.length ? parts : bank.match_src && bank.match_rid != null ? [{ src: bank.match_src, rid: bank.match_rid }] : [];
+}
+const bankHasMatch_ = bank => bankMatchParts_(bank).length > 0;
+function buildCustomMatchKeys_(banks) {
+  const keys = new Map();
+  banks.forEach(bank => {
+    const parts = bankMatchParts_(bank);
+    if (parts.length < 2) return;
+    const key = `custom|${bank.id}`;
+    parts.forEach(part => keys.set(`${part.src}:${part.rid}`, key));
+  });
+  return keys;
+}
 const bankUploadAccounts_ = () => [...new Set([...(PM.bank || []), ...(PM.all || [])])].filter(a => !/\bcash\b/i.test(a));
 
 async function load() {
@@ -242,7 +258,7 @@ async function load() {
     const [en, op, bk, settings] = await Promise.all([ERP.db.accounts.entries({ from, to }), ERP.db.accounts.opening(from), ERP.db.bank.listAll(), ERP.db.settings()]);
     PM = settings.paymentModes;
     if (!acct) acct = PM.bank[0] || PM.cash[0] || "";
-    EN = en; OPEN = new Map(op.map(r => [r.account || "(none)", N(r.opening)])); BANK_RAW = bk; BANK = bk; MATCH = new Set(bk.filter(b => b.match_src).map(b => b.match_src + ":" + b.match_rid)); render();
+    EN = en; SALE_GROUP_KEYS = buildSaleGroupKeys_(EN); CUSTOM_MATCH_KEYS = buildCustomMatchKeys_(bk); OPEN = new Map(op.map(r => [r.account || "(none)", N(r.opening)])); BANK_RAW = bk; BANK = bk; MATCH = new Set(bk.flatMap(bankMatchParts_).map(part => `${part.src}:${part.rid}`)); render();
   } catch (e) { $("books").innerHTML = `<div class="empty">Could not load.<br><small>${E(e.message)}</small><br><small>Run sql/12_bank.sql if this mentions bank_statement.</small></div>`; $("bank").innerHTML = ""; }
 }
 const booksOf = a => EN.filter(e => acctOf(e) === a && (sg(e) !== 0 || e.needs_review));
@@ -252,7 +268,31 @@ const booksOf = a => EN.filter(e => acctOf(e) === a && (sg(e) !== 0 || e.needs_r
 const NO_MERGE_RE = /advance\s*processing\s*fee|1st\s*install?ment/i;
 const normText = x => String(x == null ? "" : x).replace(/[\s\u00a0\u200b-\u200d\ufeff]+/g, " ").trim().toLowerCase();
 const TAG_SET = new Set(((typeof ERP_CONFIG !== "undefined" && Array.isArray(ERP_CONFIG.QUICK_RECEIPT_TAGS)) ? ERP_CONFIG.QUICK_RECEIPT_TAGS : []).map(normText));
+const SALE_RECEIPT_TYPES = new Map([["advance", "advance"], ["processing fee", "fee"], ["1st installment", "installment"]]);
+function buildSaleGroupKeys_(entries) {
+  const groups = new Map();
+  entries.forEach(entry => {
+    const type = SALE_RECEIPT_TYPES.get(normText(entry.voucher_no));
+    if (normText(entry.kind) !== "receipt" || normText(entry.remarks) !== "received at sale" || !type) return;
+    const identity = [acctOf(entry), entry.party_no || entry.account_no, entry.date].map(normText);
+    if (identity.some(value => !value)) return;
+    const key = identity.join("|");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ entry, type });
+  });
+  const keys = new Map();
+  groups.forEach((parts, key) => {
+    const types = parts.map(part => part.type);
+    if (parts.length < 2 || new Set(types).size !== types.length) return;
+    parts.forEach(part => keys.set(kk(part.entry), `sale|${key}`));
+  });
+  return keys;
+}
 function mergeKeyFor(e) {
+  const customKey = CUSTOM_MATCH_KEYS.get(kk(e));
+  if (customKey) return customKey;
+  const saleKey = SALE_GROUP_KEYS.get(kk(e));
+  if (saleKey) return saleKey;
   const v = normText(e.voucher_no);
   if (normText(e.kind) !== "receipt" || !v || NO_MERGE_RE.test(v) || TAG_SET.has(v)) return null;
   return normText(acctOf(e)) + "|" + v;
@@ -260,7 +300,7 @@ function mergeKeyFor(e) {
 function groupsOf(a, mergeOn = $("booksMerge").checked) {
   const out = [], by = new Map();
   booksOf(a).forEach(e => {
-    const key = mergeOn ? mergeKeyFor(e) : null, g = key && by.get(key);
+    const key = mergeOn || CUSTOM_MATCH_KEYS.has(kk(e)) ? mergeKeyFor(e) : null, g = key && by.get(key);
     if (g) { g.money_in += N(e.money_in); g.money_out += N(e.money_out); g.parts.push(e); g.needs_review = g.needs_review || e.needs_review; return; }
     const ng = { ...e, money_in: N(e.money_in), money_out: N(e.money_out), parts: [e] };
     out.push(ng); if (key) by.set(key, ng);
@@ -271,39 +311,44 @@ function groupsOf(a, mergeOn = $("booksMerge").checked) {
   } });
   return out;
 }
+function bookEntryLabel_(entry) {
+  return [...new Set((entry.parts || [entry]).map(part => {
+    const name = String(part.party || part.head || part.kind || "").trim();
+    const accountNo = String(part.party_no || part.account_no || "").trim();
+    return name ? `${name}${accountNo ? ` (${accountNo})` : ""}` : accountNo;
+  }).filter(Boolean))].join(" + ") || entry.kind || "Entry";
+}
 const groupMatched = g => g.parts.some(p => MATCH.has(kk(p)));
-const partHolders = (g, exceptId) => BANK_RAW.filter(x => String(x.id) !== String(exceptId) && x.match_src && g.parts.some(p => kk(p) === x.match_src + ":" + x.match_rid));
+const partHolders = (g, exceptId) => BANK_RAW.filter(x => String(x.id) !== String(exceptId) &&
+  bankMatchParts_(x).some(ref => g.parts.some(p => kk(p) === `${ref.src}:${ref.rid}`)));
 async function releaseParts(g, bankId) {
   const ids = new Map(partHolders(g, bankId).map(x => [String(x.id), x.id]));
-  try {
-    const bySrc = new Map(); g.parts.forEach(p => { if (!bySrc.has(p.src)) bySrc.set(p.src, []); bySrc.get(p.src).push(p.rid); });
-    for (const [src, rids] of bySrc) {
-      const { data, error } = await ERP.db.sb.from("bank_statement").select("id").eq("match_src", src).in("match_rid", rids);
-      if (!error && data) data.forEach(r => { if (String(r.id) !== String(bankId)) ids.set(String(r.id), r.id); });
-    }
-  } catch (e) { /* use loaded rows only */ }
   await Promise.all([...ids.values()].map(id => ERP.db.bank.setMatch(id, null, null)));
 }
 async function matchGroup(bankId, g) {
   await releaseParts(g, bankId);
-  let last = null;
-  for (const p of g.parts) {
-    try { await ERP.db.bank.setMatch(bankId, p.src, p.rid); return; }
-    catch (e) { last = e; if (!/uq_bank_match|duplicate key/i.test(String(e && e.message))) throw e; }
-  }
-  throw last;
+  await ERP.db.bank.setMatchParts(bankId, g.parts.map(part => ({ src: part.src, rid: part.rid })));
 }
 function applyMatchRules() {
   const info = new Map();
-  if ($("booksMerge").checked) {
-    const groups = new Map();
-    EN.filter(e => sg(e) !== 0 || e.needs_review).forEach(e => { const k = mergeKeyFor(e); if (!k) return; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); });
-    groups.forEach(parts => { if (parts.length > 1) { const g = { total: parts.reduce((t, p) => t + sg(p), 0), sum: 0 }; parts.forEach(p => info.set(kk(p), g)); } });
-  }
-  BANK_RAW.filter(b => b.match_src).forEach(b => { const g = info.get(b.match_src + ":" + b.match_rid); if (g) g.sum += N(b.amount); });
-  BANK = BANK_RAW.map(b => { const g = b.match_src && info.get(b.match_src + ":" + b.match_rid);
-    return g && Math.abs(g.sum - g.total) >= 0.005 ? { ...b, match_src: null, match_rid: null, stale: true } : b; });
-  MATCH = new Set(BANK.filter(b => b.match_src).map(b => b.match_src + ":" + b.match_rid));
+  const groups = new Map();
+  EN.filter(e => sg(e) !== 0 || e.needs_review).forEach(e => {
+    const k = mergeKeyFor(e);
+    if (!k || (!$("booksMerge").checked && !CUSTOM_MATCH_KEYS.has(kk(e)))) return;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(e);
+  });
+  groups.forEach(parts => { if (parts.length > 1) { const g = { total: parts.reduce((t, p) => t + sg(p), 0), sum: 0 }; parts.forEach(p => info.set(kk(p), g)); } });
+  BANK_RAW.forEach(b => {
+    const groups = new Set(bankMatchParts_(b).map(part => info.get(`${part.src}:${part.rid}`)).filter(Boolean));
+    groups.forEach(group => { group.sum += N(b.amount); });
+  });
+  BANK = BANK_RAW.map(b => {
+    const groups = new Set(bankMatchParts_(b).map(part => info.get(`${part.src}:${part.rid}`)).filter(Boolean));
+    const mismatch = [...groups].some(group => Math.abs(group.sum - group.total) >= 0.005);
+    return mismatch ? { ...b, match_src: null, match_rid: null, match_parts: [], stale: true } : b;
+  });
+  MATCH = new Set(BANK.flatMap(bankMatchParts_).map(part => `${part.src}:${part.rid}`));
 }
 const bankOf = a => BANK.filter(b => b.account === a && b.date >= $("from").value && b.date <= $("to").value);
 
@@ -311,9 +356,9 @@ function render() {
   applyMatchRules();
   const showTotals = ERP.auth.canFeature("show_totals", "reconciliation");
   const modes = [...new Set([...(PM.all || [...PM.bank, ...PM.cash]), ...EN.map(acctOf), ...BANK.map(b => b.account)])];
-  $("accs").innerHTML = modes.map(a => { const bs = booksOf(a), bn = bankOf(a), um = groupsOf(a).filter(g => !groupMatched(g) && sg(g) !== 0).length, ub = bn.filter(b => !b.match_src).length, close = (OPEN.get(a) || 0) + EN.filter(e => acctOf(e) === a).reduce((s, e) => s + sg(e), 0);
+  $("accs").innerHTML = modes.map(a => { const bs = booksOf(a), bn = bankOf(a), um = groupsOf(a).filter(g => !groupMatched(g) && sg(g) !== 0).length, ub = bn.filter(b => !bankHasMatch_(b)).length, close = (OPEN.get(a) || 0) + EN.filter(e => acctOf(e) === a).reduce((s, e) => s + sg(e), 0);
     return `<button class="ac" data-a="${E(a)}" aria-pressed="${a === acct}"><small>${E(a)}</small>${showTotals ? `<b>Rs ${M(close)}</b>` : ""}<br>${bn.length || bs.length ? (um + ub ? `<span class="bd">${um + ub} unmatched</span>` : '<span class="bd ok">✓ matched</span>') : ""}</button>`; }).join("");
-  const bs = booksOf(acct), bn = bankOf(acct), ub = bn.filter(b => !b.match_src), bg = groupsOf(acct), um = bg.filter(g => !groupMatched(g) && sg(g) !== 0), sum = (a, f) => a.reduce((s, x) => s + f(x), 0),
+  const bs = booksOf(acct), bn = bankOf(acct), ub = bn.filter(b => !bankHasMatch_(b)), bg = groupsOf(acct), um = bg.filter(g => !groupMatched(g) && sg(g) !== 0), sum = (a, f) => a.reduce((s, x) => s + f(x), 0),
     booksIn = sum(bs, e => N(e.money_in)), booksOut = sum(bs, e => N(e.money_out)),
     bankIn = sum(bn.filter(b => N(b.amount) > 0), b => N(b.amount)),
     bankOut = sum(bn.filter(b => N(b.amount) < 0), b => Math.abs(N(b.amount))),
@@ -327,8 +372,8 @@ function render() {
     <div class="stat diff ${Math.abs(diff) < 0.005 ? "good" : "bad"}"><small>Difference in this period (Books − Bank, opening balance excluded)</small><b>${Math.abs(diff) < 0.005 ? "✓ Rs 0 · fully reconciled" : (diff > 0 ? "+" : "−") + "Rs " + M(Math.abs(diff))}</b><small>${Math.abs(diff) < 0.005 ? "Books and bank statement agree" : diff > 0 ? "Books are higher than the bank statement" : "Bank statement is higher than the books"}</small></div>` : "";
   $("sub").textContent = `${acct} · ${$("from").value} to ${$("to").value}`;
   const amt = v => `<span class="${v >= 0 ? "in" : "out"}">${v >= 0 ? "+" : "−"}${M(Math.abs(v))}</span>`;
-  const bookItem = (e, m, warn) => `<div class="it ${m ? "m" : ""}${e.parts && e.parts.length > 1 ? " mg" : ""}" data-side="books"><div><b>${E(e.party || e.head || e.kind)}</b><br><small>${E(e.date)} · ${E(e.kind)} ${E(e.voucher_no)}${e.remarks ? " · " + E(e.remarks) : ""}${e.parts && e.parts.length > 1 ? " · " + e.parts.length + " entries merged" : ""}</small></div><div class="am">${amt(sg(e))}</div><div class="st"><span class="badge ${m && !warn ? "ok" : sg(e) ? "warn" : ""}">${m ? (warn ? "⚠ Matched · amount differs" : "✓ Matched") : e.needs_review ? "Check (old transfer)" : "Not on statement"}</span></div></div>`;
-  const bankItem = b => { const m = !!b.match_src; return `<div class="it clk ${m ? "m" : ""}" data-side="bank" data-id="${b.id}"><div><b>${E(b.remarks || "(no description)")}</b><br><small>${E(b.date)}${b.stale ? " · old partial match ignored" : ""}</small></div><div class="am">${amt(N(b.amount))}</div><div class="st"><span class="badge ${m ? "ok" : "warn"}">${m ? "✓ Matched · tap to change" : "Not in books · tap to match"}</span></div></div>`; };
+  const bookItem = (e, m, warn) => `<div class="it ${m ? "m" : ""}${e.parts && e.parts.length > 1 ? " mg" : ""}" data-side="books"><div><b>${E(bookEntryLabel_(e))}</b><br><small>${E(e.date)} · ${E(e.kind)} ${E(e.voucher_no)}${e.remarks ? " · " + E(e.remarks) : ""}${e.parts && e.parts.length > 1 ? " · " + e.parts.length + " entries merged" : ""}</small></div><div class="am">${amt(sg(e))}</div><div class="st"><span class="badge ${m && !warn ? "ok" : sg(e) ? "warn" : ""}">${m ? (warn ? "⚠ Matched · amount differs" : "✓ Matched") : e.needs_review ? "Check (old transfer)" : "Not on statement"}</span></div></div>`;
+  const bankItem = b => { const m = bankHasMatch_(b); return `<div class="it clk ${m ? "m" : ""}" data-side="bank" data-id="${b.id}"><div><b>${E(b.remarks || "(no description)")}</b><br><small>${E(b.date)}${b.stale ? " · old partial match ignored" : ""}</small></div><div class="am">${amt(N(b.amount))}</div><div class="st"><span class="badge ${m ? "ok" : "warn"}">${m ? "✓ Matched · tap to change" : "Not in books · tap to match"}</span></div></div>`; };
   const ph = (side, text) => `<div class="it ph" data-side="${side}"><div>${text}</div></div>`;
   const gap = side => `<div data-side="${side}"></div>`;
   const sortHtml = side => [["date", "Date"], ["name", side === "books" ? "Party" : "Description"], ["amount", "Amount"]]
@@ -341,15 +386,20 @@ function render() {
     return (r || String(a.date || "").localeCompare(String(b.date || ""))) * SORT.dir; };
 
   const bankByKey = new Map();
-  BANK.filter(b => b.match_src).forEach(b => { const k = b.match_src + ":" + b.match_rid; if (!bankByKey.has(k)) bankByKey.set(k, []); bankByKey.get(k).push(b); });
+  BANK.filter(bankHasMatch_).forEach(b => bankMatchParts_(b).forEach(part => {
+    const k = `${part.src}:${part.rid}`;
+    if (!bankByKey.has(k)) bankByKey.set(k, []);
+    bankByKey.get(k).push(b);
+  }));
   const pairs = [], usedBank = new Set();
   bg.filter(groupMatched).forEach(g => {
     const banks = [];
     g.parts.forEach(p => (bankByKey.get(kk(p)) || []).forEach(b => { if (!usedBank.has(String(b.id))) { usedBank.add(String(b.id)); banks.push(b); } }));
     pairs.push({ e: g, banks });
   });
-  bn.filter(b => b.match_src && !usedBank.has(String(b.id))).forEach(b => {
-    const x = EN.find(en => en.src === b.match_src && String(en.rid) === String(b.match_rid));
+  bn.filter(b => bankHasMatch_(b) && !usedBank.has(String(b.id))).forEach(b => {
+    const ref = bankMatchParts_(b)[0];
+    const x = EN.find(en => en.src === ref.src && String(en.rid) === String(ref.rid));
     pairs.push({ e: x ? { ...x, money_in: N(x.money_in), money_out: N(x.money_out), parts: [x] } : null, banks: [b] });
   });
   const showMB = $("booksMatched").checked, showMK = $("bankMatched").checked;
@@ -362,7 +412,7 @@ function render() {
     (showMK ? (p.banks.length ? `<div data-side="bank">${p.banks.map(bankItem).join("")}</div>` : ph("bank", "Bank entry is outside this period / account")) : gap("bank"))).join("");
 
   const visibleBooks = $("booksUnmatched").checked ? bg.filter(g => !groupMatched(g)).sort((x, y) => cmpItems("books", x, "books", y)) : [];
-  const visibleBank = $("bankUnmatched").checked ? bn.filter(b => !b.match_src).sort((x, y) => cmpItems("bank", x, "bank", y)) : [];
+  const visibleBank = $("bankUnmatched").checked ? bn.filter(b => !bankHasMatch_(b)).sort((x, y) => cmpItems("bank", x, "bank", y)) : [];
   $("secU").textContent = `Not matched — books ${visibleBooks.length} · bank ${visibleBank.length}`;
   $("books").innerHTML = visibleBooks.map(e => bookItem(e, false)).join("") || '<div class="empty">No unmatched entries.</div>';
   $("bank").innerHTML = visibleBank.map(bankItem).join("") || '<div class="empty">No unmatched entries.</div>';
@@ -383,24 +433,25 @@ const entryMatchStatus_ = (row, bank, bookGroups) => {
     const group = bookGroups.find(item => item.parts.some(part => kk(part) === kk(row)));
     if (!group) return { key: "unmatched", label: "Unmatched" };
     if (!groupMatched(group)) {
-      const staleRows = BANK_RAW.filter(item => item.match_src && group.parts.some(part => kk(part) === `${item.match_src}:${item.match_rid}`));
+      const staleRows = BANK_RAW.filter(item => bankMatchParts_(item).some(ref => group.parts.some(part => kk(part) === `${ref.src}:${ref.rid}`)));
       if (!staleRows.length) return { key: "unmatched", label: "Unmatched" };
       const staleAmount = staleRows.reduce((total, item) => total + N(item.amount), 0);
       return { key: "mismatch", label: `Mismatch · Rs ${M(Math.abs(sg(group) - staleAmount))}` };
     }
-    const bankRows = BANK.filter(item => item.match_src && group.parts.some(part => kk(part) === `${item.match_src}:${item.match_rid}`));
+    const bankRows = BANK.filter(item => bankMatchParts_(item).some(ref => group.parts.some(part => kk(part) === `${ref.src}:${ref.rid}`)));
     const amount = bankRows.reduce((total, item) => total + N(item.amount), 0);
     return Math.abs(amount - sg(group)) < 0.005
       ? { key: "matched", label: "Matched" }
       : { key: "mismatch", label: `Mismatch · Rs ${M(Math.abs(sg(group) - amount))}` };
   }
-  if (!row.match_src) return row.stale
+  const refs = bankMatchParts_(row);
+  if (!refs.length) return row.stale
     ? { key: "mismatch", label: "Mismatch · previous match amount differs" }
     : { key: "unmatched", label: "Unmatched" };
-  const sourceKey = `${row.match_src}:${row.match_rid}`;
-  const group = bookGroups.find(item => item.parts.some(part => kk(part) === sourceKey));
+  const sourceKeys = new Set(refs.map(ref => `${ref.src}:${ref.rid}`));
+  const group = bookGroups.find(item => item.parts.some(part => sourceKeys.has(kk(part))));
   if (!group) return { key: "matched", label: "Matched · book outside selected period" };
-  const bankRows = BANK.filter(item => item.match_src && group.parts.some(part => kk(part) === `${item.match_src}:${item.match_rid}`));
+  const bankRows = BANK.filter(item => bankMatchParts_(item).some(ref => group.parts.some(part => kk(part) === `${ref.src}:${ref.rid}`)));
   const amount = bankRows.reduce((total, item) => total + N(item.amount), 0);
   return Math.abs(amount - sg(group)) < 0.005
     ? { key: "matched", label: "Matched" }
@@ -600,7 +651,7 @@ async function saveSummaryEntries_(rows) {
         if (nextAmount !== N(row.amount)) fields.amount = nextAmount;
         if (remarks && remarks !== String(row.remarks || "")) fields.remarks = remarks;
         if (Object.keys(fields).length) {
-          fields.match_src = null; fields.match_rid = null;
+          fields.match_src = null; fields.match_rid = null; fields.match_parts = [];
           await ERP.db.bank.update(row.id, fields); saved++;
         }
       } else {
@@ -673,7 +724,7 @@ $("bAuto").onclick = () => ERP.ui.busy($("bAuto"), async () => {
   const DATE_TOL = 3, used = new Set(), pairs = [], groupsFor = [];
   const near = (g, b) => Math.min(...g.parts.map(p => days(p.date, b.date)));
   const free = groupsOf(acct).filter(g => !groupMatched(g) && sg(g) !== 0);
-  bankOf(acct).filter(b => !b.match_src).sort((a, b) => a.date.localeCompare(b.date)).forEach(b => {
+  bankOf(acct).filter(b => !bankHasMatch_(b)).sort((a, b) => a.date.localeCompare(b.date)).forEach(b => {
     const c = free.filter(g => !used.has(kk(g)) && Math.abs(sg(g) - N(b.amount)) < 0.005 && near(g, b) <= DATE_TOL).sort((x, y) => near(x, b) - near(y, b))[0];
     if (c) { used.add(kk(c)); pairs.push([b.id, c.src, c.rid]); groupsFor.push(c); } });
   if (!pairs.length) return ERP.ui.toast("Nothing to match automatically (same amount and date within 3 days)", "err");
@@ -685,18 +736,82 @@ $("bAuto").onclick = () => ERP.ui.busy($("bAuto"), async () => {
     load();
   } catch (e) { ERP.ui.toast(e.message, "err"); } });
 
-/* match one bank entry by hand */
-$("recon").onclick = e => { const el = e.target.closest(".it[data-id]"); if (!el) return; const b = BANK.find(x => String(x.id) === el.dataset.id); cur = b; const edit = ERP.auth.can("edit");
-  $("mSub").textContent = `${b.date} · ${b.amount >= 0 ? "+" : "−"}${M(Math.abs(b.amount))} · ${b.remarks || ""}`; $("mDel").hidden = !ERP.auth.can("delete");
-  if (b.match_src) { const mk = b.match_src + ":" + b.match_rid, x = groupsOf(b.account).find(g => g.parts.some(p => kk(p) === mk)) || EN.find(en => kk(en) === mk);
-    $("mList").innerHTML = `<p>Matched with: <b>${x ? E(x.party || x.head || x.kind) + " · " + E(x.date) + " · " + E(x.voucher_no) + (x.parts && x.parts.length > 1 ? " · " + x.parts.length + " entries · Rs " + M(Math.abs(sg(x))) : "") : E(b.match_src) + " #" + E(b.match_rid)}</b></p>${edit ? '<button class="btn danger" id="unm">Remove the match</button>' : ""}`;
-    const u = $("unm"); if (u) u.onclick = async () => { try { await ERP.db.bank.setMatch(b.id, null, null); $("mDlg").close(); load(); } catch (er) { ERP.ui.toast(er.message, "err"); } };
-  } else { const c = groupsOf(acct).filter(x => !groupMatched(x) && sg(x) !== 0).map(x => ({ x, same: Math.abs(sg(x) - N(b.amount)) < 0.005, d: Math.min(...x.parts.map(p => days(p.date, b.date))) })).sort((p, q) => q.same - p.same || p.d - q.d).slice(0, 15);
-    $("mList").innerHTML = (c.length ? `<p style="font-size:13px;color:var(--muted)">Choose the entry from your books that this bank line belongs to. Same-amount entries are shown first.</p>` : '<div class="empty">No unmatched entry in your books for this period.</div>')
-      + c.map(o => `<button class="cand ${o.same ? "same" : ""}" data-s="${E(o.x.src)}" data-r="${E(o.x.rid)}" ${edit ? "" : "disabled"}><span><b>${E(o.x.party || o.x.head || o.x.kind)}</b><br><small>${E(o.x.date)} · ${E(o.x.voucher_no)}${o.x.parts.length > 1 ? " · " + o.x.parts.length + " entries merged" : ""}</small></span><span class="${sg(o.x) >= 0 ? "in" : "out"}"><b>${sg(o.x) >= 0 ? "+" : "−"}${M(Math.abs(sg(o.x)))}</b>${o.same ? "<br><small>same amount ✓</small>" : ""}</span></button>`).join(""); }
-  $("mDlg").showModal(); };
-$("mList").onclick = async e => { const c = e.target.closest(".cand"); if (!c || !cur) return;
-  try { const g = groupsOf(cur.account).find(x => kk(x) === c.dataset.s + ":" + c.dataset.r); if (g) await matchGroup(cur.id, g); else await ERP.db.bank.setMatch(cur.id, c.dataset.s, c.dataset.r); $("mDlg").close(); ERP.ui.toast("Matched"); load(); } catch (er) { ERP.ui.toast(er.message, "err"); } };
+/* match one bank entry to one or more book entries */
+function renderMatchCandidates_() {
+  const search = normText($("matchSearch").value);
+  const visible = MATCH_CANDIDATES.map((candidate, index) => ({ candidate, index })).filter(({ candidate }) =>
+    !search || [bookEntryLabel_(candidate), candidate.date, candidate.voucher_no, candidate.remarks]
+      .some(value => normText(value).includes(search)));
+  $("matchCandidateList").innerHTML = visible.map(({ candidate, index }) => {
+    const amount = sg(candidate), same = Math.abs(amount - N(cur.amount)) < 0.005;
+    return `<label class="cand ${same ? "same" : ""}"><input type="checkbox" data-match-candidate="${index}" ${MATCH_SELECTED.has(index) ? "checked" : ""} ${ERP.auth.can("edit") ? "" : "disabled"}><span><b>${E(bookEntryLabel_(candidate))}</b><br><small>${E(candidate.date)} · ${E(candidate.kind)} ${E(candidate.voucher_no)}${candidate.parts.length > 1 ? ` · ${candidate.parts.length} entries already merged` : ""}</small></span><span class="cand-amount ${amount >= 0 ? "in" : "out"}"><b>${amount >= 0 ? "+" : "−"}${M(Math.abs(amount))}</b>${same ? "<br><small>same amount</small>" : ""}</span></label>`;
+  }).join("") || '<div class="empty">No matching book entries.</div>';
+  updateMatchSelection_();
+}
+function updateMatchSelection_() {
+  const selected = [...MATCH_SELECTED].map(index => MATCH_CANDIDATES[index]).filter(Boolean);
+  const total = selected.reduce((sum, entry) => sum + sg(entry), 0);
+  $("matchSelectionTotal").textContent = `Selected ${selected.length} · Total ${total >= 0 ? "+" : "−"}Rs ${M(Math.abs(total))} · Bank ${cur.amount >= 0 ? "+" : "−"}Rs ${M(Math.abs(cur.amount))}`;
+  $("matchSelected").disabled = !ERP.auth.can("edit") || !selected.length || Math.abs(total - N(cur.amount)) >= 0.005;
+}
+$("recon").onclick = e => {
+  const el = e.target.closest(".it[data-id]");
+  if (!el) return;
+  const b = BANK.find(x => String(x.id) === el.dataset.id);
+  if (!b) return;
+  cur = b;
+  const edit = ERP.auth.can("edit");
+  $("mSub").textContent = `${b.date} · ${b.amount >= 0 ? "+" : "−"}${M(Math.abs(b.amount))} · ${b.remarks || ""}`;
+  $("mDel").hidden = !ERP.auth.can("delete");
+  const refs = bankMatchParts_(b);
+  if (refs.length) {
+    const matchedRows = EN.filter(entry => refs.some(ref => kk(entry) === `${ref.src}:${ref.rid}`));
+    const x = groupsOf(b.account).find(group => refs.every(ref => group.parts.some(part => kk(part) === `${ref.src}:${ref.rid}`)))
+      || { ...(matchedRows[0] || {}), parts: matchedRows };
+    const matchedParts = x.parts || [];
+    $("mList").innerHTML = `<p>Matched with: <b>${matchedParts.length ? E(bookEntryLabel_(x)) + " · " + E(x.date) + " · " + matchedParts.length + " book entries · Rs " + M(Math.abs(sg(x))) : E(refs.map(ref => `${ref.src} #${ref.rid}`).join(", "))}</b></p>${edit ? '<button class="btn danger" id="unm">Remove the match</button>' : ""}`;
+    const unmatch = $("unm");
+    if (unmatch) unmatch.onclick = async () => {
+      try { await ERP.db.bank.setMatch(b.id, null, null); $("mDlg").close(); load(); }
+      catch (error) { ERP.ui.toast(error.message, "err"); }
+    };
+  } else {
+    MATCH_CANDIDATES = groupsOf(acct).filter(group => !groupMatched(group) &&
+      Math.sign(sg(group)) === Math.sign(N(b.amount)) && sg(group) !== 0)
+      .map(group => ({ ...group, same: Math.abs(sg(group) - N(b.amount)) < 0.005,
+        d: Math.min(...group.parts.map(part => days(part.date, b.date))) }))
+      .sort((a, c) => c.same - a.same || a.d - c.d);
+    MATCH_SELECTED = new Set();
+    $("mList").innerHTML = MATCH_CANDIDATES.length
+      ? `<p style="font-size:13px;color:var(--muted)">Choose one or more book entries. The selected total must equal this bank entry.</p><input id="matchSearch" type="search" placeholder="Search customer, account, receipt or date"><div id="matchCandidateList"></div><div class="match-selection"><span id="matchSelectionTotal"></span><button type="button" class="btn" id="matchSelected" disabled>Match selected entries</button></div>`
+      : '<div class="empty">No unmatched entry in your books for this period.</div>';
+    if (MATCH_CANDIDATES.length) {
+      renderMatchCandidates_();
+      $("matchSearch").oninput = renderMatchCandidates_;
+      $("matchCandidateList").onchange = event => {
+        const checkbox = event.target.closest("[data-match-candidate]");
+        if (!checkbox) return;
+        const index = Number(checkbox.dataset.matchCandidate);
+        if (checkbox.checked) MATCH_SELECTED.add(index);
+        else MATCH_SELECTED.delete(index);
+        updateMatchSelection_();
+      };
+      $("matchSelected").onclick = async () => {
+        const selected = [...MATCH_SELECTED].map(index => MATCH_CANDIDATES[index]).filter(Boolean);
+        const total = selected.reduce((sum, group) => sum + sg(group), 0);
+        if (!selected.length || Math.abs(total - N(cur.amount)) >= 0.005) return;
+        const parts = [...new Map(selected.flatMap(group => group.parts).map(part => [kk(part), part])).values()];
+        try {
+          await matchGroup(cur.id, { parts });
+          $("mDlg").close();
+          ERP.ui.toast("Matched");
+          load();
+        } catch (error) { ERP.ui.toast(error.message, "err"); }
+      };
+    }
+  }
+  $("mDlg").showModal();
+};
 $("mDel").onclick = async () => { if (!confirm("Delete this bank statement entry?")) return; try { await ERP.db.bank.remove([cur.id]); $("mDlg").close(); load(); } catch (e) { ERP.ui.toast(e.message, "err"); } };
 
 /* add statement entries */
