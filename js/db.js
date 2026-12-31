@@ -370,7 +370,7 @@ ERP.db = (function () {
       async add(rows) { return must(await sb.from("bank_statement").insert(rows).select()); },
       async upsertImported(row) {
         const previous = must(await sb.from("bank_statement")
-          .select("id,account,date,amount,remarks,match_src,match_rid")
+          .select("id,account,date,amount,remarks,match_src,match_rid,match_parts")
           .eq("import_file_key", row.import_file_key)
           .eq("import_row_key", row.import_row_key)
           .maybeSingle());
@@ -383,7 +383,8 @@ ERP.db = (function () {
         const record = {
           ...row,
           match_src: changed ? null : previous && previous.match_src || null,
-          match_rid: changed ? null : previous && previous.match_rid || null
+          match_rid: changed ? null : previous && previous.match_rid || null,
+          match_parts: changed ? [] : previous && previous.match_parts || []
         };
         return must(await sb.from("bank_statement")
           .upsert(record, { onConflict: "import_file_key,import_row_key" })
@@ -396,7 +397,20 @@ ERP.db = (function () {
         return r[0];
       },
       async remove(ids) { const r = must(await sb.from("bank_statement").delete().in("id", ids).select("id")); if (r.length !== ids.length) throw new Error("Not deleted: you do not have permission"); },
-      async setMatch(id, src, rid) { const r = must(await sb.from("bank_statement").update({ match_src: src, match_rid: rid }).eq("id", id).select("id")); if (!r.length) throw new Error("Not saved: you do not have permission"); },
+      async setMatch(id, src, rid) {
+        const match_parts = src && rid != null ? [{ src, rid }] : [];
+        const r = must(await sb.from("bank_statement").update({ match_src: src, match_rid: rid, match_parts }).eq("id", id).select("id"));
+        if (!r.length) throw new Error("Not saved: you do not have permission");
+      },
+      async setMatchParts(id, parts) {
+        const first = parts[0] || null;
+        const r = must(await sb.from("bank_statement").update({
+          match_src: first ? first.src : null,
+          match_rid: first ? first.rid : null,
+          match_parts: parts
+        }).eq("id", id).select("id"));
+        if (!r.length) throw new Error("Not saved: you do not have permission");
+      },
       async clearMatches(src, rid) {
         return must(await sb.from("bank_statement")
           .update({ match_src: null, match_rid: null })
