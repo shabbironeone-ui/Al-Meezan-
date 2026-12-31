@@ -323,11 +323,24 @@ const partHolders = (g, exceptId) => BANK_RAW.filter(x => String(x.id) !== Strin
   bankMatchParts_(x).some(ref => g.parts.some(p => kk(p) === `${ref.src}:${ref.rid}`)));
 async function releaseParts(g, bankId) {
   const ids = new Map(partHolders(g, bankId).map(x => [String(x.id), x.id]));
-  await Promise.all([...ids.values()].map(id => ERP.db.bank.setMatch(id, null, null)));
+  await Promise.all([...ids.values()].map(id => saveBankMatchParts_(id, [])));
+}
+async function saveBankMatchParts_(bankId, parts) {
+  if (typeof ERP.db.bank.setMatchParts === "function") {
+    return ERP.db.bank.setMatchParts(bankId, parts);
+  }
+  const first = parts[0] || null;
+  const { data, error } = await ERP.db.sb.from("bank_statement").update({
+    match_src: first ? first.src : null,
+    match_rid: first ? first.rid : null,
+    match_parts: parts
+  }).eq("id", bankId).select("id");
+  if (error) throw new Error(error.message);
+  if (!data || !data.length) throw new Error("Not saved: you do not have permission");
 }
 async function matchGroup(bankId, g) {
   await releaseParts(g, bankId);
-  await ERP.db.bank.setMatchParts(bankId, g.parts.map(part => ({ src: part.src, rid: part.rid })));
+  await saveBankMatchParts_(bankId, g.parts.map(part => ({ src: part.src, rid: part.rid })));
 }
 function applyMatchRules() {
   const info = new Map();
@@ -772,7 +785,7 @@ $("recon").onclick = e => {
     $("mList").innerHTML = `<p>Matched with: <b>${matchedParts.length ? E(bookEntryLabel_(x)) + " · " + E(x.date) + " · " + matchedParts.length + " book entries · Rs " + M(Math.abs(sg(x))) : E(refs.map(ref => `${ref.src} #${ref.rid}`).join(", "))}</b></p>${edit ? '<button class="btn danger" id="unm">Remove the match</button>' : ""}`;
     const unmatch = $("unm");
     if (unmatch) unmatch.onclick = async () => {
-      try { await ERP.db.bank.setMatch(b.id, null, null); $("mDlg").close(); load(); }
+      try { await saveBankMatchParts_(b.id, []); $("mDlg").close(); load(); }
       catch (error) { ERP.ui.toast(error.message, "err"); }
     };
   } else {
